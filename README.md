@@ -118,6 +118,7 @@ dotnet msbuild src/Avls.Hosting/Avls.Hosting.csproj -nologo -p:Configuration=Rel
 
 ## 4. 文档导航
 
+- [Encephalon 核心插件](docs/dev/encephalon.md) · 装配、输出授权与实验接口
 - **文档总索引**：[docs/README.md](./docs/README.md)
 - **R3.1 核心架构规格**：[docs/architecture/kernel_r3_architecture.md](./docs/architecture/kernel_r3_architecture.md)
 - **R3 / R3.1 架构决策记录（ADR）**：[docs/architecture/adr_r3_decisions.md](./docs/architecture/adr_r3_decisions.md)
