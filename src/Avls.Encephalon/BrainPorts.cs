@@ -20,6 +20,7 @@ internal sealed class BrainPorts(KernelRuntimeBuilder builder, OwnerId owner, Na
         var entry = builder.RegisterTool<T, R>(owner, ns, new SymbolName(name), (ctx, arg) =>
         {
             var state = ctx.Read(key);
+            state.Version = checked(state.Version + 1);
             var result = handle(ctx, state, arg);
             ctx.Write(key, state);
             return result;
@@ -60,6 +61,17 @@ internal static class Wire
     internal static readonly StructuredSchema Field = Object(("at", StructuredSchema.Integer()),
         ("sensory", StructuredSchema.Number()), ("thalamic", StructuredSchema.Number()),
         ("workspace", StructuredSchema.Number()), ("recall", StructuredSchema.Number()));
+    internal static readonly StructuredSchema Brain = Object(("at", StructuredSchema.Integer()), ("version", Serial),
+        ("phase", StructuredSchema.String(enumValues: ["awake", "ignition", "nrem", "rem"])), ("motor", Motor), ("field", Field));
+    internal static readonly StructuredSchema Turn = StructuredSchema.Object([
+        new("percept", Object(("feature", Symbol), ("goal", Symbol), ("availableActions", StructuredSchema.Array(Symbol, 0, 16)),
+            ("energy", Fraction), ("safety", Fraction), ("fatigue", Fraction), ("focus", Fraction)), Required: true),
+        new("prediction", StructuredSchema.Object([
+            new("predictionError", Fraction, Required: true),
+            new("preferredAction", StructuredSchema.Integer(0, 63, allowNull: true), Required: false)
+        ], allowNull: true), Required: false),
+        new("expectedVersion", StructuredSchema.Integer(0, allowNull: true), Required: false)
+    ]);
     internal static readonly StructuredSchema Sensory = StructuredSchema.Object([
         new("feature", Symbol), new("goal", Symbol), new("proposed", StructuredSchema.Array(Symbol, 0, 16)),
         new("predictionError", Fraction), new("energy", Fraction), new("safety", Fraction),

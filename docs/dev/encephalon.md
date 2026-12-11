@@ -1,63 +1,31 @@
-# Encephalon 核心插件
+# 整脑插件接入契约
 
-`Avls.Encephalon` 将 Encephalon v0.3 的系统 A 装配在 AVLS Kernel R3.1 上。输入是离散特征、目标、候选输出及归一化内感，输出是决策代次、待发符号和提交回执。这是用于检验设计的简化离散动力学模型。主张中的首次跨块组合优势需要用独立实验数据判定。
+## 在同一宿主运行
 
-## 装配和调用
+Life Core 通过现有装配回调安装 `EncephalonPlugin`，整脑状态属于一个 `life.encephalon/brain` 所有者。感知、记忆、工作空间及运动输出随同一份事务草稿提交或回滚。内部边界由 `RegisterPrediction` 交给既有 AVLS 调度器，使用宿主逻辑时钟。每个宿主实例可维护独立的一颗脑。外部推理和实验采样依赖公开端口。
 
-引用 `src/Avls.Encephalon/Avls.Encephalon.csproj`。在 `Build()` 前调用 `Install`，按实际职责授权。以下示例能向新实例提交一帧并查询电机状态。
+宿主只需提供当前情境能采取的动作。符号范围为 0–63，可用动作最多 16 个且各不相同。没有可行动作时传空数组即可进行被动观察。可用动作的排列顺序不影响选择；初次遇到等分动作时采用较小的符号打破平局。宿主负责将自己领域的特征、目标和动作映射为稳定符号。[完整宿主示例](../../samples/LifeCore/Program.cs)
 
-```csharp
-using Avls.Encephalon;
-using Avls.Kernel.Foundation.Primitives;
-using Avls.Kernel.Runtime.Dispatch;
-using Avls.Kernel.Runtime.Execution;
+## 感知如何形成动作
 
-var builder = new KernelRuntimeBuilder();
-var actor = builder.RegisterExternalPrincipal(new NamespaceId("app"), new SymbolName("agent"));
-var ports = EncephalonPlugin.Install(builder);
-builder.GrantAccess(ports.Sense, actor, CapabilityAccessModes.Execute);
-builder.GrantAccess(ports.ReadMotor, actor, CapabilityAccessModes.Query);
-using var runtime = builder.Build();
-var client = runtime.CreateClient(actor);
-var input = StructuredPayload.FromJson("""
-    {"feature":5,"goal":7,"proposed":[9,11],"predictionError":1,
-     "energy":1,"safety":1,"fatigue":0,"focus":0}
-    """);
-var sensed = runtime.ExecuteExport(client, ports.Sense, input);
-var progress = runtime.AdvanceTo(runtime.Now + TimeSpan.FromSeconds(1));
-var motor = client.QueryExport(ports.ReadMotor, StructuredPayload.EmptyObject);
-```
+1. `encephalon.perceive` 接收 `BrainTurn`。预测皮层同时跟踪当前特征与相邻变化关系，结合活动痕迹、内感和习惯计算显著性。阈下走习惯快路。越阈时先刹停未发队列，再在工作空间广播定宽编码。
+2. 点火后，各候选动作按已观察到的动作后果、结果与目标的语义关联、结果效价、情景经历及程序习惯评分。动作后果只在动作已经提交、下一次观察到达时学习。感知流中的相邻观察建立语义关联，能量、安全和疲劳的变化更新效价。实测协议将这些线索分别训练，再检验首次组合。
+3. 返回的 `BrainView` 与该输入原子对应。`phase` 有 `awake`、`ignition`、`nrem` 和 `rem` 四值。`motor` 返回代次、急刹、当前流、已发前缀和待发队列。`field.at` 是最后一个电流样本的采样时刻，`at` 是此视图的逻辑时刻。查询 `encephalon.brain` 可以同时读取上述数据。
+4. 模拟时间跨过点火恢复边界后，受控动作进入待发队列。节律中出现缺拍时，内部起搏器生成误差并经过同一门控。NREM/REM 期间阻断对外输入输出，择取高误差或高效价印迹进行重放、巩固和图修剪。宿主只需继续推进 AVLS 时间。
 
-实际调用方检查 `sensed.Status`、`progress.StopReason` 和 `motor.Status`。已有 Life Core 原型可以在 `pluginInstallers` 的 `(builder, contracts)` 回调中装配同一插件，并给适配器授予所需端口权限。重伤刺激、活动容量和动作的领域映射由装配方决定，例如把已观察到的不适编码成外感帧。插件独立于示例的 Health、Attention 和 Behavior 类型。使用有界宿主时通过其提交和推进方法驱动同一运行实例。
+内部职责分在感知接入、动力学、后果学习、动作选择、记忆、运动和结构化端口。每个动作最多保留八种后果。图前沿最多七个节点、每个节点最多八条出边，海马最多保留 64 次点火。短时工作空间槽位可在 1–7 内设置。状态隔离采用 AVLS 有界模型的 JSON 编解码，复制成本计入实际宿主开销。
 
-## 状态、时间及依赖
+## 输出及授权
 
-每次装配注册一个 `life.encephalon` 所有者。学习统计、节拍截止、记忆、广播记录、前缀与许可一起写入 AVLS 的隔离状态。事务失败由内核回滚。组件仅在处理当前草稿时更新自己的领域数据。时间来自 `ctx.Now`；已学习的缺拍、载波脉冲、孵育到期和睡眠相位由 `RegisterPrediction` 报给边界规划器。宿主推进模拟时间即可触发这些过程，包括完全静音的区间。
+- `encephalon.sense` 继续接收已有的 `SensoryFrame`，其中 `proposed` 表示有序的底座候选流。`perceive` 的 `availableActions` 表示同一选择点的可用动作集合。两种入口共享状态、学习和输出许可。
+- `encephalon.motor` 查询队列。可逆符号用 `encephalon.emit` 提交，参数是当前 `generation`、队首 `action` 和 `position`（已提交前缀长度）。急刹会废止旧代次并保留已发符号。使用 `sense` 的 `echoStream`、`echoPosition` 可以核对自源回声。
+- 不可逆动作由独立策略主体通过 `encephalon.authorize` 签发一次性许可。执行主体将完整许可交给 `encephalon.commit`，收到成功回执后再派发外部动作。宿主按自身请求及动作键做幂等交付，并负责外部故障恢复。示例将动作交回 Life Core 已有的认知响应事务。
+- 每个流最多保留 64 个已提交符号。保存旧流后，受权调用方通过 `encephalon.begin_stream` 开启新流。新流会废止旧代次、旧许可及等待中的孵育动作。
+- 所有公开端口需要显式授权。只读者使用 Query，感知与执行主体按职责获取 Execute。所有调用方检查 AVLS 回执状态。
 
-| 设计部位 | 当前实现与交互 |
-| --- | --- |
-| M1 下丘脑与起搏 | 能量、安全和疲劳的偏离产生效价变化。输入间隔的移动均值与方差决定缺拍截止，生成独立的误差输入，仍需经过同一门控。 |
-| M2 预测编码 | 同时编码离散特征和相邻变化方向；按相位学习同异统计。近期同相位的关系预期、已点火的短时痕迹和长期语义预测参与抵消。 |
-| M3 丘脑与 M4 调质 | 比较误差、效价、目标相似度、习惯强度和动态屏障。四个标量分别参与学习、显著性和决策偏置。 |
-| M4 情绪、M5 语义、M6 情景、M7 程序记忆 | 四块消费同一帧，分别提供效价、语义预测、历史情景和习惯评分。先检索旧经历，再写一次当前印迹。睡眠按误差与效价选择有界重放，NREM 巩固，REM 额外连接远距线索。 |
-| M7 工作空间、基底节和小脑 | 快路可放行候选流，点火时锁存、刹停未发队列。慢抑制终止载波后释放选中的动作。前缀位置和自源回声标记支持重规划与感知抵消。 |
+## 概率模型与实验接口
 
-每路特征使用 64 个符号中的一个活跃位。广播由特征、关系、学习相位和目标四个独立字段组成。工作空间最多 7 槽；图的活跃前沿最多 7 个节点，每个节点最多 8 条出边；海马保留最近 64 次点火。JSON 状态隔离会复制整个有界模型。图传播局部有界，整个 AVLS 事务仍承担序列化开销。节拍容差、短时衰减、阈值、序列长度和模型日长度都是可调模型参数。默认 20 毫秒载波步长属于模拟时间，实际延迟需要单独测量。
+宿主实现 `IBrainPredictor`，在 `BrainModelBridge` 构造时传入同一运行实例的只读客户端与感知提交委托。例如，绑定有界宿主时可传 `(p, ct) => new ValueTask<StructuredExecuteReceipt>(host.SubmitExecuteExportAsync(client, "encephalon.perceive", p, ct))`。调用 `PerceiveAsync` 时，模型读取冻结输入及最近的公开脑快照并给出 0–1 预测误差和可选动作偏好。推理发生在宿主侧。回包绑定原脑版本，期间如有新感知、脑边界或动作提交，入口拒绝过期结果，拒绝码为 `STALE_PERCEPTION`。取消推理会在提交前传播给调用方。宿主可以直接提交一次完整感知，使用内建预测和记忆选择。
 
-## 输出与系统 C 接口
+`IBroadcastRoute.SelectAge` 允许测量程序按点火序号选取历史上的合法帧。默认恒等传递。公开电流可通过 `encephalon.field` 逐边界采样。行为裁判在进程的实验侧读取公开输出。当前发行的模型桥已用可控预测器验证，真实大模型的同预算比较需要另行测量。
 
-`encephalon.sense` 接收特征、外部预测误差和候选符号队列。底座先提交输入，随后通过 `encephalon.motor` 读取门控结果。正确的输出顺序如下。
-
-1. **可逆符号**由受权调用者向 `encephalon.emit` 提交 `generation`、`action` 和 `position`。成功后该符号进入本流前缀。新决策会撤销旧代次。输入可附上 `echoStream`、`echoPosition` 并匹配确切前缀符号，以标识自源回声。
-2. **不可逆动作**由独立策略主体决定是否调用 `encephalon.authorize`。执行主体把返回的许可交给 `encephalon.commit`，在提交点复核代次、动作、位置和刹车状态。一次成功消费后重放会被拒绝。宿主只使用这条端口的成功回执触发真实副作用，并负责实际执行的幂等与故障恢复。`emit` 回执仅用于可逆流。
-3. 每个流最多保留 64 个已提交符号。宿主保存已确认输出后显式调用 `encephalon.begin_stream` 开始新流。点火期间保留当前流的准确前缀。AVLS 记录逻辑提交，宿主拥有网络发送、持久化与外部设备事务边界。
-
-## 实验接缝和验证范围
-
-`IBroadcastRoute.SelectAge` 是纯路由函数。默认返回 0，外部夹具可按预设试次选择前 64 个真实帧之一。夹具只得到点火序号与可用帧数。选择以 AVLS 草稿为准，编码格式、位数和时刻由核心控制。外部观察者通过 `encephalon.field` 读取最近一次输入或内部边界的四个聚合电流量。采集时逐次驱动 `Step` 并在边界读取；一次长距离 `AdvanceTo` 后只能读到末次样本。
-
-验收测试使用真实 AVLS 运行实例和受权公共端口，覆盖快路、点火急刹、记忆载荷替换、静音缺拍、睡眠相位与单次提交许可。独立系统 B 的盲测、预注册统计门槛、完整波形/预算等效性和 Stage 3 真实模型基线属于后续实验。`Scripted` 输出和归一化电流均不能单独判定行为主张成立。
-
-```powershell
-dotnet test tests/Avls.Kernel.Tests -c Release --filter FullyQualifiedName~Encephalon
-```

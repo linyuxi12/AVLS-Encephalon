@@ -11,6 +11,7 @@ internal sealed class MemoryState
 {
     public double[] Valence { get; set; } = new double[64];
     public HabitMemory Habits { get; set; } = new();
+    public ActionConsequences Consequences { get; set; } = new();
     public SemanticGraph Graph { get; set; } = new();
     public List<Engram> Episodes { get; set; } = [];
 }
@@ -91,6 +92,9 @@ internal sealed class SemanticGraph
     public Dictionary<int, Dictionary<int, double>> Edges { get; set; } = [];
     public Dictionary<int, double> Frontier { get; set; } = [];
     public List<int> Refractory { get; set; } = [];
+
+    internal double Strength(int from, int to) =>
+        Edges.TryGetValue(from, out var links) ? links.GetValueOrDefault(to) : 0;
 
     internal int? Predict(int cue) =>
         Edges.TryGetValue(cue, out var links) && links.Count > 0 ? links.MaxBy(p => p.Value).Key : null;

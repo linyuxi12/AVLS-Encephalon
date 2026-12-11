@@ -7,12 +7,25 @@ namespace Avls.Encephalon;
 
 internal sealed class BrainState
 {
+    public long Version { get; set; }
     public SequenceTrace Sequence { get; set; } = new();
     public MemoryState Memory { get; set; } = new();
     public Workspace Workspace { get; set; } = new();
     public MotorState Motor { get; set; } = new();
     public Body Body { get; set; } = new();
     public FieldSample Field { get; set; }
+
+    internal BrainView View(long now, EncephalonOptions options)
+    {
+        var phase = CircadianClock.At(now, options.Day.Ticks);
+        string name = phase switch
+        {
+            SleepPhase.Nrem => "nrem",
+            SleepPhase.Rem => "rem",
+            _ => Workspace.PulseAt.HasValue ? "ignition" : "awake"
+        };
+        return new(now, Version, name, Motor.View() with { Braking = Motor.Braking || phase != SleepPhase.Awake }, Field);
+    }
 }
 
 internal sealed class Body

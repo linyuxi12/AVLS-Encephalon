@@ -14,6 +14,8 @@ internal sealed class MotorState
     public List<int> Emitted { get; set; } = [];
     public CommitPermit? Permit { get; set; }
     public bool Braking { get; set; }
+    public bool FromPercept { get; set; }
+    public bool FeedbackFromPercept { get; set; }
     public int Cue { get; set; }
     public int? FeedbackCue { get; set; }
     public int? FeedbackAction { get; set; }
@@ -22,11 +24,12 @@ internal sealed class MotorState
 
     internal MotorView View() => new(Generation, Braking, Pending.ToArray(), Emitted.ToArray(), Stream);
 
-    internal void Replace(bool braking, IEnumerable<int> proposal, int cue, long? sourceIgnition = null)
+    internal void Replace(bool braking, IEnumerable<int> proposal, int cue, long? sourceIgnition = null, bool fromPercept = false)
     {
         Generation = checked(Generation + 1);
         Permit = null;
         Braking = braking;
+        FromPercept = fromPercept;
         Cue = cue;
         SourceIgnition = sourceIgnition;
         Pending = proposal.ToList();
@@ -40,6 +43,7 @@ internal sealed class MotorState
     {
         Pending.RemoveAt(0);
         Emitted.Add(request.Action);
+        FeedbackFromPercept = FromPercept;
         FeedbackCue = Cue;
         FeedbackAction = request.Action;
         FeedbackIgnition = SourceIgnition;

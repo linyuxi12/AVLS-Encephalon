@@ -5,7 +5,8 @@
 
 namespace Avls.Encephalon;
 
-internal sealed record GateInput(BroadcastPayload Payload, double Error, int[] Proposal, bool Omission = false);
+internal sealed record GateInput(BroadcastPayload Payload, double Error, int[] Proposal, bool Omission = false,
+    bool ChooseOne = false, int? PreferredAction = null);
 internal sealed record WorkspaceSlot(BroadcastPayload Payload, long At, int? PrefixTail);
 
 internal sealed class Workspace
@@ -18,6 +19,7 @@ internal sealed class Workspace
     public long LastPulse { get; set; }
     public int? ControlledAction { get; set; }
     public int ControlledCue { get; set; }
+    public bool ControlledFromPercept { get; set; }
     public List<WorkspaceSlot> Slots { get; set; } = [];
     public List<BroadcastPayload> FrameHistory { get; set; } = [];
     public GateInput? Waiting { get; set; }

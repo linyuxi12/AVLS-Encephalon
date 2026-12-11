@@ -1,4 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+    <Description>Integrated brain plugin for the AVLS Life Core runtime</Description>
+    <Authors>AVLS-Encephalon</Authors>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Avls.Kernel/Avls.Kernel.csproj" />
   </ItemGroup>

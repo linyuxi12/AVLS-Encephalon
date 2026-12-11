@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <PluginDir Condition="'$(PluginDir)' == ''">$(MSBuildThisFileDirectory)../../plugin</PluginDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Avls.Encephalon" HintPath="$(PluginDir)/Avls.Encephalon.dll" />
+    <Reference Include="Avls.LifeCorePrototype" HintPath="$(AvlsHostDir)/Avls.LifeCorePrototype.dll" />
+    <Reference Include="Avls.Hosting" HintPath="$(AvlsHostDir)/Avls.Hosting.dll" />
+    <Reference Include="Avls.Kernel" HintPath="$(AvlsHostDir)/Avls.Kernel.dll" />
+  </ItemGroup>
+  <Target Name="LocateHost" BeforeTargets="ResolveReferences" Condition="!Exists('$(AvlsHostDir)/Avls.LifeCorePrototype.dll')">
+    <Error Text="Set AvlsHostDir to the Release/net9.0 directory of the AVLS LifeCorePrototype host." />
+  </Target>
+</Project>

@@ -18,3 +18,13 @@ NuGet/
 .env
 *.local.toml
 *.local.json
+
+# Local credentials and release outputs
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.snk
+/dist/

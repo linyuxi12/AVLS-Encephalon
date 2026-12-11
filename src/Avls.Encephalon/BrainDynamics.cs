@@ -7,12 +7,16 @@ namespace Avls.Encephalon;
 
 internal sealed class BrainDynamics(EncephalonOptions options, IBroadcastRoute route)
 {
-    internal void Observe(BrainState state, SensoryFrame frame, long now)
+    internal void Observe(BrainState state, SensoryFrame frame, long now, bool chooseOne = false, int? preferredAction = null)
     {
         var (body, memory, motor) = (state.Body, state.Memory, state.Motor);
         var relief = body.Sample(frame);
+        if (chooseOne && motor.FeedbackAction is null && state.Sequence.Previous >= 0)
+            memory.Graph.Learn(state.Sequence.Previous, frame.Feature, 0.25);
         if (motor.FeedbackCue is int prior && motor.FeedbackAction is int action)
         {
+            if (motor.FeedbackFromPercept)
+                memory.Consequences.Observe(action, frame.Feature);
             memory.Habits.Learn(prior, action, relief, 0.15 + 0.3 * Math.Abs(body.Dopamine));
             if (motor.FeedbackIgnition is long ordinal)
             {
@@ -32,7 +36,8 @@ internal sealed class BrainDynamics(EncephalonOptions options, IBroadcastRoute r
             error = Math.Max(frame.PredictionError, error - 0.3 * facilitation);
         }
         error += memory.Habits.Competition(cue.Feature, frame.Proposed);
-        RouteInput(state, new GateInput(cue, error, frame.Proposed), now, canIncubate: true);
+        RouteInput(state, new GateInput(cue, error, frame.Proposed, ChooseOne: chooseOne, PreferredAction: preferredAction),
+            now, canIncubate: true);
     }
 
     private void RouteInput(BrainState state, GateInput input, long now, bool canIncubate, bool preserveQueue = false)
@@ -40,7 +45,9 @@ internal sealed class BrainDynamics(EncephalonOptions options, IBroadcastRoute r
         var (ws, memory, body) = (state.Workspace, state.Memory, state.Body);
         var feature = input.Payload.Feature;
         if (ws.PulseAt is null) ws.Decay(now);
-        double habituation = Math.Max(0, memory.Habits.Score(feature, input.Proposal.FirstOrDefault()));
+        double habituation = input.Proposal.Length == 0 ? 0 : Math.Max(0, input.ChooseOne
+            ? input.Proposal.Max(action => memory.Habits.Score(feature, action))
+            : memory.Habits.Score(feature, input.Proposal[0]));
         var (drive, threshold) = Thalamus.Evaluate(body, input.Error, memory.Valence[feature],
             feature == input.Payload.Goal, habituation, ws.Voltage, options);
         state.Field = new(now, Math.Abs(input.Error), drive, 0, 0);
@@ -58,12 +65,17 @@ internal sealed class BrainDynamics(EncephalonOptions options, IBroadcastRoute r
         }
         memory.Graph.Spread(feature, 0.5 + body.Acetylcholine);
         var fast = input.Proposal.ToArray();
-        if (fast.Length > 1)
+        if (input.ChooseOne)
+        {
+            int? chosen = ActionSelection.Choose(input, input.Payload, memory, null, broadcast: false);
+            fast = chosen is int action ? [action] : [];
+        }
+        else if (fast.Length > 1)
         {
             var habit = fast.MaxBy(a => memory.Habits.Score(feature, a));
             if (memory.Habits.Score(feature, habit) > 0.1) fast = [habit];
         }
-        if (!input.Omission && !preserveQueue) state.Motor.Replace(false, fast, feature);
+        if (!input.Omission && !preserveQueue) state.Motor.Replace(false, fast, feature, fromPercept: input.ChooseOne);
         if (canIncubate && options.EnableWorkspace && drive >= 0.75 * threshold)
         {
             ws.Waiting = input;
@@ -92,8 +104,10 @@ internal sealed class BrainDynamics(EncephalonOptions options, IBroadcastRoute r
         if (ws.Slots.Count > options.Slots) ws.Slots.RemoveAt(0);
         var choices = input.Proposal.Distinct().ToList();
         // 校准器将已提交前缀带入重规划。若有其他候选，避免把截断位置的符号再发一次。
-        if (choices.Count > 1 && tail.HasValue) choices.Remove(tail.Value);
-        ws.ControlledAction = choices.Count == 0 ? null :
+        if (!input.ChooseOne && choices.Count > 1 && tail.HasValue) choices.Remove(tail.Value);
+        ws.ControlledFromPercept = input.ChooseOne;
+        ws.ControlledAction = input.ChooseOne ? ActionSelection.Choose(input, cue, memory, episode, broadcast: true) :
+            choices.Count == 0 ? null :
             memory.Habits.Choose(cue.Feature, choices, episode?.Action, semantic, valence, state.Body, ws.Ignitions);
         ws.ControlledCue = cue.Feature;
         Hippocampus.Imprint(memory.Episodes, new(cue, ws.ControlledAction ?? -1, valence, input.Error, now, ws.Ignitions));
@@ -137,7 +151,8 @@ internal sealed class BrainDynamics(EncephalonOptions options, IBroadcastRoute r
             s.Field = new(now, 0, 0, current, 0);
             if (!active)
             {
-                s.Motor.Replace(false, ws.ControlledAction is int action ? [action] : [], ws.ControlledCue, ws.Ignitions);
+                s.Motor.Replace(false, ws.ControlledAction is int action ? [action] : [], ws.ControlledCue, ws.Ignitions,
+                    ws.ControlledFromPercept);
                 if (ws.Waiting is { } waiting) RouteInput(s, waiting, now, true);
             }
         }
@@ -147,7 +162,9 @@ internal sealed class BrainDynamics(EncephalonOptions options, IBroadcastRoute r
             var association = s.Memory.Graph.Predict(pending.Payload.Feature);
             double gain = association == pending.Payload.Goal ? 0.3 : 0;
             // 孵育期间已经放行的符号不能重新排队。若本次破门只从仍未提交的候选中重规划。
-            var remaining = pending.Omission ? pending.Proposal : s.Motor.Pending.ToArray();
+            // 感知入口的数组是可选动作集合。快路尚未提交时，孵育可重新比较全部选择。
+            var remaining = pending.Omission || (pending.ChooseOne && s.Motor.Pending.Count > 0)
+                ? pending.Proposal : s.Motor.Pending.ToArray();
             RouteInput(s, pending with { Error = pending.Error + gain, Proposal = remaining }, now,
                 canIncubate: false, preserveQueue: true);
         }

@@ -21,7 +21,13 @@ namespace Avls.Encephalon;
 /// <param name="Commit">核销许可，宿主仅在成功提交后派发副作用。</param>
 /// <param name="BeginStream">清理旧流，开启独立前缀。</param>
 public sealed record EncephalonPorts(ExportId Sense, ExportId ReadMotor, ExportId ReadField,
-    ExportId Emit, ExportId Authorize, ExportId Commit, ExportId BeginStream);
+    ExportId Emit, ExportId Authorize, ExportId Commit, ExportId BeginStream)
+{
+    /// <summary>一次提交完整感知并取得同一事务的脑响应。</summary>
+    public ExportId Perceive { get; init; }
+    /// <summary>只读整脑快照。</summary>
+    public ExportId ReadBrain { get; init; }
+}
 
 /// <summary>为现有 AVLS 实例装配仿脑核心，全部可变状态归属于该实例的插件所有者。</summary>
 public static class EncephalonPlugin
@@ -48,6 +54,7 @@ public static class EncephalonPlugin
         var tick = builder.RegisterTransaction<Unit>(owner, ns, new SymbolName("boundary"), (ctx, _) =>
         {
             var state = ctx.Read(key);
+            state.Version = checked(state.Version + 1);
             dynamics.Boundary(state, ctx.Now.Ticks);
             ctx.Write(key, state);
         }, TransactionPermissions.Predictable);
@@ -110,7 +117,13 @@ public static class EncephalonPlugin
                 s.Workspace.Waiting = null;
                 return Unit.Value;
             });
-        return new(sense, motor, field, emit, authorize, commit, begin);
+        var unified = new IntegratedPerception(dynamics, options);
+        return new(sense, motor, field, emit, authorize, commit, begin)
+        {
+            Perceive = ports.Command<BrainTurn, BrainView>("perceive", "提交整脑感知并取得本次响应",
+                Wire.Turn, Wire.Brain, unified.Receive),
+            ReadBrain = ports.Query("brain", "读取整脑相位、输出及表面电流", Wire.Brain, (s, now) => s.View(now, options))
+        };
     }
 
     private static void Ready(TransactionContext ctx, MotorState motor, MotorRequest request, EncephalonOptions options)
